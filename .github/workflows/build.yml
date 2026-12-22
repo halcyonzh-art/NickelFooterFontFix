@@ -19,5 +19,5 @@ jobs:
     - name: Upload
       uses: actions/upload-artifact@v5
       with:
-        name: NickelFontFix-v0.2
+        name: NickelFontFix-v0.3
         path: KoboRoot.tgz

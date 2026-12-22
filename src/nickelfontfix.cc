@@ -1,4 +1,4 @@
-// NickelFontFix v0.5 -- show Chinese text in Kobo's reading-screen labels (chapter bar, book
+// NickelFontFix v0.6 -- show Chinese text in Kobo's reading-screen labels (chapter bar, book
 // title / page footer) with Kobo's own Chinese font, even when the UI language is English.
 // For the Kobo Clara BW (firmware 4.46.x). NOT yet run on a device when this was written.
 //
@@ -44,7 +44,7 @@
 #ifndef NH_VERSION
 #define NH_VERSION "dev"
 #endif
-#define NFF_VER "v0.5"
+#define NFF_VER "v0.6"
 
 // true if the text contains at least one Han (CJK ideograph) character
 static bool nff_has_han(const unsigned short *s, int n) {
@@ -96,10 +96,15 @@ QWidget *nff_reading_view_of(QWidget *w) {
 // The font rule we put on a label that contains Chinese text. "Sans-SerifZH-Simplified" is the
 // alias Kobo itself registers for its Chinese font (AR UDJingxihei); it is the exact family name
 // Nickel's own stylesheet uses for the Chinese UI languages.
-// v0.5 test build: after fixing a label, append the measured font numbers to its text so they can
+// v0.6 test build: after fixing a label, append the measured font numbers to its text so they can
 // be photographed (a/d = ascent/descent before>after, s = font px, p = padding top/bottom, H = label
 // height, h = label top, y = pixel size before). Set to false for a normal build.
-static const bool NFF_DIAG = true;
+static const bool NFF_DIAG = false;
+
+// Measured on a Kobo Clara BW (P365, 4.46.23852): with the Chinese font the text sits about 7 device
+// pixels lower than the same label in an English book, so it is moved up by that much. (The label
+// is vertically centred, so padding-bottom of 2*N moves the text up by N.)
+static const int NFF_UP_PX = 7;
 
 QString nff_rule(int px, int padTop, int padBottom) {
     QString r = QString::fromLatin1("font-family: Sans-SerifZH-Simplified;");
@@ -137,6 +142,7 @@ void nff_apply(QWidget *w) {
     int padTop = 0, padBottom = 0;
     const int shift = nff_baseline_pad(a1, d1, m2.ascent(), m2.descent());   // >0: text moved down
     if (shift > 0) padBottom = shift; else if (shift < 0) padTop = -shift;
+    padBottom += 2 * NFF_UP_PX;
     if (px > 0 || padTop > 0 || padBottom > 0) w->setStyleSheet(nff_with_rule(orig, px, padTop, padBottom));
     if (NFF_DIAG) {
         QString t = w->property("text").toString();

@@ -1,0 +1,5 @@
+NickelHook/nhplugin.json
+*.o
+*.moc
+*.so
+KoboRoot.tgz

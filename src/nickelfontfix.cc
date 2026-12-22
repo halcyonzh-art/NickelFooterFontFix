@@ -1,18 +1,17 @@
-// NickelFontFix v0.2 -- show Chinese text in Kobo's reading-screen labels (chapter bar, book
+// NickelFontFix v0.3 -- show Chinese text in Kobo's reading-screen labels (chapter bar, book
 // title / page footer) with Kobo's own Chinese font, even when the UI language is English.
 // For the Kobo Clara BW (firmware 4.46.x). NOT yet run on a device when this was written.
 //
-// Why: Nickel chooses the font of those labels from the *UI language* through stylesheet rules
-// such as
-//     #caption[localeName="zh"] { font-family: Sans-SerifZH-Simplified, sans-serif; }
-// ("Sans-SerifZH-Simplified" is an alias for the font "AR UDJingxihei"). With an English UI the
-// property is not "zh", so Chinese text falls back to Japanese fonts, which lack many
-// Simplified characters (e.g. 华).
+// Why: with an English UI, those labels use a Latin font and fill missing Chinese characters from
+// Japanese fonts, which lack many Simplified characters (e.g. 华). Kobo's Chinese UI languages use
+// the font "AR UDJingxihei" (stylesheet alias "Sans-SerifZH-Simplified"), which covers both
+// Simplified and Traditional.
 //
-// What this does: when a label inside the reading view paints text that contains Chinese
-// characters, it sets that label's "localeName" property to "zh" and re-polishes the widget, so
-// Nickel's own stylesheet picks the Chinese font. If the label later shows text without
-// Chinese characters, the original value is put back.
+// What this does: when a label in the reading screen paints text that contains Chinese characters,
+// it gets the stylesheet rule  font-family: Sans-SerifZH-Simplified;  (a rule on the widget itself
+// wins over the application stylesheet). If the label later shows text without Chinese characters,
+// its original stylesheet is put back. (v0.1/v0.2 changed the "localeName" property instead; on a
+// real device that did not change the font, so it was dropped.)
 //
 // Safety design:
 //   * No libnickel symbols are used at all (nothing to hook, nothing that can be missing).
@@ -36,7 +35,6 @@
 #include <QWidget>
 
 #include <string.h>
-#include <unistd.h>
 #include <time.h>
 
 #include <NickelHook.h>
@@ -44,7 +42,7 @@
 #ifndef NH_VERSION
 #define NH_VERSION "dev"
 #endif
-#define NFF_VER "v0.2"
+#define NFF_VER "v0.3"
 
 // true if the text contains at least one Han (CJK ideograph) character
 static bool nff_has_han(const unsigned short *s, int n) {
@@ -57,8 +55,6 @@ static bool nff_has_han(const unsigned short *s, int n) {
 }
 
 #ifndef NFF_HOST_TEST
-
-bool g_nff_debug = false;   // set by the flag file /mnt/onboard/nickelfontfix_debug (read only)
 
 namespace {
 
@@ -88,7 +84,18 @@ QWidget *nff_reading_view_of(QWidget *w) {
     return 0;
 }
 
-// Fix every label under the reading view; returns the number of widgets changed.
+// The font rule we put on a label that contains Chinese text. "Sans-SerifZH-Simplified" is the
+// alias Kobo itself registers for its Chinese font (AR UDJingxihei); it is the exact family name
+// Nickel's own stylesheet uses for the Chinese UI languages.
+static const char NFF_RULE[] = "font-family: Sans-SerifZH-Simplified;";
+
+QString nff_with_rule(const QString &orig) {
+    if (orig.trimmed().isEmpty()) return QString::fromLatin1(NFF_RULE);
+    if (orig.contains(QLatin1Char('{'))) return orig + QString::fromLatin1(" *{") + QLatin1String(NFF_RULE) + QLatin1String("}");
+    return orig + QString::fromLatin1("; ") + QLatin1String(NFF_RULE);
+}
+
+// Fix every label under the reading-screen part; returns the number of widgets changed.
 int nff_fix_view(QWidget *root) {
     static int logged = 0;
     int changed = 0;
@@ -98,34 +105,24 @@ int nff_fix_view(QWidget *root) {
         if (!w->isVisible()) continue;
         QString text;
         if (!nff_candidate(w, &text)) continue;
-        const bool han = nff_has_han(text.utf16(), text.size());
-
-        const QVariant cur  = w->property("localeName");
-        const QVariant orig = w->property("nffOrigLocale");
-        QVariant want;
+        const bool han   = nff_has_han(text.utf16(), text.size());
+        const bool fixed = w->property("nffOrigSS").isValid();
+        if (han == fixed) continue;
         if (han) {
-            want = QVariant(QString::fromLatin1("zh"));
-        } else if (orig.isValid()) {                      // put back what Nickel had set
-            want = (orig.toString() == QLatin1String("-")) ? QVariant() : orig;
+            w->setProperty("nffOrigSS", w->styleSheet());
+            w->setStyleSheet(nff_with_rule(w->styleSheet()));
         } else {
-            continue;
+            const QString orig = w->property("nffOrigSS").toString();
+            w->setProperty("nffOrigSS", QVariant());
+            w->setStyleSheet(orig);
         }
-        if (cur == want || (!cur.isValid() && !want.isValid())) continue;
-        if (!orig.isValid())
-            w->setProperty("nffOrigLocale", cur.isValid() ? cur : QVariant(QString::fromLatin1("-")));
-        w->setProperty("localeName", want);
-        QStyle *st = w->style();
-        st->unpolish(w);
-        st->polish(w);
         w->updateGeometry();
         w->update();
         ++changed;
         if (logged < 12) {
             ++logged;
-            nh_log("font fix: %s '%s' localeName %s -> %s", w->metaObject()->className(),
-                   qPrintable(w->objectName()),
-                   cur.isValid() ? qPrintable(cur.toString()) : "(unset)",
-                   want.isValid() ? qPrintable(want.toString()) : "(restored unset)");
+            nh_log("font fix: %s '%s' %s", w->metaObject()->className(), qPrintable(w->objectName()),
+                   han ? "-> Chinese font" : "-> restored");
         }
     }
     return changed;
@@ -133,27 +130,15 @@ int nff_fix_view(QWidget *root) {
 
 class NffFilter : public QObject {
 public:
-    NffFilter() : QObject(0), m_timer(0), m_dbgTimer(0), m_last(0) {}
+    NffFilter() : QObject(0), m_timer(0), m_last(0) {}
 
     virtual bool eventFilter(QObject *o, QEvent *ev) {
-        if (ev->type() != QEvent::Paint || !o->isWidgetType()) return false;
+        if (ev->type() != QEvent::Paint || m_timer || !o->isWidgetType()) return false;
         QWidget *w = static_cast<QWidget *>(o);
         QString text;
-        if (g_nff_debug && !w->property("nffDbg").isValid() && nff_candidate(w, &text) &&
-            nff_has_han(text.utf16(), text.size())) {
-            // diagnostic: remember it, mark it on screen shortly (inverted = would be fixed,
-            // thick border = Chinese text outside the reading screen)
-            w->setProperty("nffDbg", 1);
-            m_dbg.append(QPointer<QWidget>(w));
-            if (!m_dbgTimer) m_dbgTimer = startTimer(60);
-        }
-        if (m_timer) return false;
         if (!nff_candidate(w, &text)) return false;
         const bool han = nff_has_han(text.utf16(), text.size());
-        const QVariant cur = w->property("localeName");
-        const bool needs = han ? !(cur.isValid() && cur.toString() == QLatin1String("zh"))
-                               : w->property("nffOrigLocale").isValid();   // restore after Chinese text
-        if (!needs) return false;
+        if (han == w->property("nffOrigSS").isValid()) return false;      // already in the right state
         QWidget *rv = nff_reading_view_of(w);
         if (!rv) return false;
         const long long now = nff_ms();
@@ -166,23 +151,6 @@ public:
 
 protected:
     virtual void timerEvent(QTimerEvent *e) {
-        if (e->timerId() == m_dbgTimer) {
-            killTimer(m_dbgTimer);
-            m_dbgTimer = 0;
-            for (int i = 0; i < m_dbg.size(); ++i) {
-                QWidget *w = m_dbg[i];
-                if (!w) continue;
-                QString chain;
-                for (QWidget *p = w; p; p = p->parentWidget())
-                    chain += QString::fromLatin1("%1(%2)<").arg(QLatin1String(p->metaObject()->className()), p->objectName());
-                nh_log("debug: Han label %s", qPrintable(chain));
-                w->setStyleSheet(nff_reading_view_of(w)
-                    ? QString::fromLatin1("background-color: black; color: white;")
-                    : QString::fromLatin1("border: 4px solid black;"));
-            }
-            m_dbg.clear();
-            return;
-        }
         if (e->timerId() != m_timer) return;
         killTimer(m_timer);
         m_timer = 0;
@@ -191,8 +159,6 @@ protected:
 
 private:
     int               m_timer;
-    int               m_dbgTimer;
-    QList<QPointer<QWidget> > m_dbg;
     long long         m_last;
     QPointer<QWidget> m_view;
 };
@@ -205,9 +171,8 @@ static int nff_init() {
         nh_log("inactive: no QApplication on the main thread yet");
         return 0;
     }
-    g_nff_debug = (access("/mnt/onboard/nickelfontfix_debug", F_OK) == 0);   // read only
     app->installEventFilter(new NffFilter());               // no parent: lives as long as the app
-    nh_log("NickelFontFix " NFF_VER " active%s", g_nff_debug ? " (debug)" : "");
+    nh_log("NickelFontFix " NFF_VER " active");
     return 0;
 }
 

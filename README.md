@@ -36,6 +36,10 @@ It does not add any setting, menu entry or gesture, and it does not touch the li
 
 If you create the file and change your mind, delete it before the next restart.
 
+## v0.5 is a test build
+
+v0.5 appends measured font numbers to the fixed labels (for example `[20/6>24/8 y22 s19 p0/3 H30 al129]`) so they can be photographed. The final release turns this off (`NFF_DIAG` in `src/nickelfontfix.cc`).
+
 ## If something goes wrong
 
 * **Crash at startup.** NickelHook's failsafe disables the plugin on the next boot if Nickel did not start properly within 30 seconds.

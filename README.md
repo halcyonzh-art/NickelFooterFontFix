@@ -10,7 +10,7 @@ It does not add any setting, menu entry or gesture, and it does not touch the li
 
 | Device | Firmware | Status |
 | --- | --- | --- |
-| Kobo Clara BW P365 | 4.46.23852 | The footer and chapter bar were confirmed to be found and modified by the plugin (v0.2 diagnostic). The v0.3 font change itself is **not yet confirmed on a real device.** |
+| Kobo Clara BW P365 | 4.46.23852 | The footer and chapter bar were confirmed to be found and modified by the plugin (v0.2 diagnostic). The v0.3 font change was confirmed to work on a real device; v0.4 timing and alignment fixes are **not yet confirmed.** |
 | Other Kobo models / firmware | any | Not tested. |
 
 * The footer label (`caption`) is expected to be fixed. The top chapter bar depends on which widget Kobo uses for it. If it is an ordinary label it is fixed too; if it is not, it is left as it was.
@@ -44,12 +44,13 @@ If you create the file and change your mind, delete it before the next restart.
 
 ## How it works
 
-* When a label in the reading screen paints text that contains Chinese characters, the plugin gives that label the stylesheet rule `font-family: Sans-SerifZH-Simplified;`. That is the alias Kobo itself registers for its Chinese font (AR UDJingxihei, used for both Simplified and Traditional Chinese). A rule on the widget itself wins over Kobo's application stylesheet; font size and everything else stay as they were.
+* When a label in the reading screen gets text that contains Chinese characters, the plugin gives that label the stylesheet rule `font-family: Sans-SerifZH-Simplified;`. That is the alias Kobo itself registers for its Chinese font (AR UDJingxihei, used for both Simplified and Traditional Chinese). A rule on the widget itself wins over Kobo's application stylesheet.
+* The Chinese font has a taller line box than the default font, which would make the text larger and push it down. The plugin measures the label before and after and scales the font size and adds a little padding so the line height and baseline stay where they were.
 * If the label later shows text without Chinese characters, its original stylesheet is put back.
-* The only trigger is the label being painted. No touch handling, no hooks, no private functions.
+* Triggers: a layout request (sent right after a label's text changes, before it is repainted), a widget being shown, and the label's paint event as a safety net. Work is queued per widget and runs right after the current events. No touch handling, no hooks, no private functions.
 * Only display properties change. Nothing is written to the device (`/mnt/onboard` is never touched); diagnostics go to syslog only.
 * The whole label uses the Chinese font, including digits and Latin letters in it (for example "260 OF 6163").
-* History: v0.1 and v0.2 changed the label's `localeName` property instead. On a real device that did not change the font, so v0.3 sets the font directly.
+* History: v0.1/v0.2 changed the label's `localeName` property, which did not change the font on a real device. v0.3 set the font directly but was slow to react, missed the header when header and footer appeared together, and shifted the text down. v0.4 addresses those three.
 
 ## Build from source
 

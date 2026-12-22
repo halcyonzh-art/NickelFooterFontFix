@@ -3,7 +3,7 @@ include NickelHook/NickelHook.mk
 override LIBRARY  := src/libnickelfontfix.so
 override SOURCES  += src/nickelfontfix.cc
 override PKGCONF  += Qt5Widgets
-override VERSION  := v0.5
+override VERSION  := v0.6
 override CFLAGS   += -Wall -Wextra -fvisibility=hidden
 override CXXFLAGS += -std=gnu++11 -Wall -Wextra -Wno-missing-field-initializers -fvisibility=hidden -fvisibility-inlines-hidden
 

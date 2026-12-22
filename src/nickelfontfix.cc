@@ -1,4 +1,4 @@
-// NickelFontFix v0.4 -- show Chinese text in Kobo's reading-screen labels (chapter bar, book
+// NickelFontFix v0.5 -- show Chinese text in Kobo's reading-screen labels (chapter bar, book
 // title / page footer) with Kobo's own Chinese font, even when the UI language is English.
 // For the Kobo Clara BW (firmware 4.46.x). NOT yet run on a device when this was written.
 //
@@ -44,7 +44,7 @@
 #ifndef NH_VERSION
 #define NH_VERSION "dev"
 #endif
-#define NFF_VER "v0.4"
+#define NFF_VER "v0.5"
 
 // true if the text contains at least one Han (CJK ideograph) character
 static bool nff_has_han(const unsigned short *s, int n) {
@@ -96,6 +96,11 @@ QWidget *nff_reading_view_of(QWidget *w) {
 // The font rule we put on a label that contains Chinese text. "Sans-SerifZH-Simplified" is the
 // alias Kobo itself registers for its Chinese font (AR UDJingxihei); it is the exact family name
 // Nickel's own stylesheet uses for the Chinese UI languages.
+// v0.5 test build: after fixing a label, append the measured font numbers to its text so they can
+// be photographed (a/d = ascent/descent before>after, s = font px, p = padding top/bottom, H = label
+// height, h = label top, y = pixel size before). Set to false for a normal build.
+static const bool NFF_DIAG = true;
+
 QString nff_rule(int px, int padTop, int padBottom) {
     QString r = QString::fromLatin1("font-family: Sans-SerifZH-Simplified;");
     if (px > 0)        r += QString::fromLatin1(" font-size: %1px;").arg(px);
@@ -133,6 +138,13 @@ void nff_apply(QWidget *w) {
     const int shift = nff_baseline_pad(a1, d1, m2.ascent(), m2.descent());   // >0: text moved down
     if (shift > 0) padBottom = shift; else if (shift < 0) padTop = -shift;
     if (px > 0 || padTop > 0 || padBottom > 0) w->setStyleSheet(nff_with_rule(orig, px, padTop, padBottom));
+    if (NFF_DIAG) {
+        QString t = w->property("text").toString();
+        t += QString::fromLatin1(" [%1/%2>%3/%4 y%5 s%6 p%7/%8 H%9 al%10]")
+                 .arg(a1).arg(d1).arg(m2.ascent()).arg(m2.descent()).arg(px1).arg(px).arg(padTop).arg(padBottom)
+                 .arg(w->height()).arg(qobject_cast<QLabel *>(w) ? (int)qobject_cast<QLabel *>(w)->alignment() : -1);
+        w->setProperty("text", t);
+    }
     nh_log("font fix: %s '%s' height %d->%d px %d pad %d/%d", w->metaObject()->className(),
            qPrintable(w->objectName()), h1, m2.ascent() + m2.descent(), px, padTop, padBottom);
 }
@@ -167,7 +179,7 @@ int nff_fix_tree(QWidget *w, bool top) {
 
 class NffFilter : public QObject {
 public:
-    NffFilter() : QObject(0), m_timer(0), m_winStart(0), m_winCount(0) {}
+    NffFilter() : QObject(0), m_timer(0), m_winStart(0), m_winCount(0), m_busy(false) {}
 
     virtual bool eventFilter(QObject *o, QEvent *ev) {
         const QEvent::Type t = ev->type();
@@ -180,6 +192,12 @@ public:
             if (!nff_candidate(w, &text)) return false;
             const bool han = nff_has_han(text.utf16(), text.size());
             if (han == w->property("nffOrigSS").isValid()) return false;   // already right
+            if (!m_busy && w->isVisible()) {                // fix it now, before this paint draws the text
+                m_busy = true;
+                nff_fix_tree(w, true);
+                m_busy = false;
+                return false;
+            }
         }
         // LayoutRequest comes right after a label's text changed (before it is repainted),
         // Show when a part of the reading screen appears, Paint is the safety net.
@@ -214,6 +232,7 @@ private:
     int                        m_timer;
     long long                  m_winStart;
     int                        m_winCount;
+    bool                       m_busy;
     QList<QPointer<QWidget> > m_queue;
 };
 

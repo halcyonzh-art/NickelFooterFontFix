@@ -1,4 +1,4 @@
-// NickelFontFix v0.3 -- show Chinese text in Kobo's reading-screen labels (chapter bar, book
+// NickelFontFix v0.4 -- show Chinese text in Kobo's reading-screen labels (chapter bar, book
 // title / page footer) with Kobo's own Chinese font, even when the UI language is English.
 // For the Kobo Clara BW (firmware 4.46.x). NOT yet run on a device when this was written.
 //
@@ -7,7 +7,7 @@
 // the font "AR UDJingxihei" (stylesheet alias "Sans-SerifZH-Simplified"), which covers both
 // Simplified and Traditional.
 //
-// What this does: when a label in the reading screen paints text that contains Chinese characters,
+// What this does: when a label in the reading screen gets text that contains Chinese characters,
 // it gets the stylesheet rule  font-family: Sans-SerifZH-Simplified;  (a rule on the widget itself
 // wins over the application stylesheet). If the label later shows text without Chinese characters,
 // its original stylesheet is put back. (v0.1/v0.2 changed the "localeName" property instead; on a
@@ -24,6 +24,8 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QEvent>
+#include <QFontInfo>
+#include <QFontMetrics>
 #include <QLabel>
 #include <QList>
 #include <QObject>
@@ -42,7 +44,7 @@
 #ifndef NH_VERSION
 #define NH_VERSION "dev"
 #endif
-#define NFF_VER "v0.3"
+#define NFF_VER "v0.4"
 
 // true if the text contains at least one Han (CJK ideograph) character
 static bool nff_has_han(const unsigned short *s, int n) {
@@ -52,6 +54,13 @@ static bool nff_has_han(const unsigned short *s, int n) {
             return true;
     }
     return false;
+}
+
+// How many pixels to pad a vertically centred label so its text baseline stays where it was when
+// the font changes from (ascent a1, descent d1) to (a2, d2). Positive: text moved down, pad the bottom.
+static int nff_baseline_pad(int a1, int d1, int a2, int d2) {
+    const int s = (a2 - d2) - (a1 - d1);        // twice the baseline shift of a centred line
+    return (s > 1 || s < -1) ? s : 0;
 }
 
 #ifndef NFF_HOST_TEST
@@ -87,65 +96,94 @@ QWidget *nff_reading_view_of(QWidget *w) {
 // The font rule we put on a label that contains Chinese text. "Sans-SerifZH-Simplified" is the
 // alias Kobo itself registers for its Chinese font (AR UDJingxihei); it is the exact family name
 // Nickel's own stylesheet uses for the Chinese UI languages.
-static const char NFF_RULE[] = "font-family: Sans-SerifZH-Simplified;";
-
-QString nff_with_rule(const QString &orig) {
-    if (orig.trimmed().isEmpty()) return QString::fromLatin1(NFF_RULE);
-    if (orig.contains(QLatin1Char('{'))) return orig + QString::fromLatin1(" *{") + QLatin1String(NFF_RULE) + QLatin1String("}");
-    return orig + QString::fromLatin1("; ") + QLatin1String(NFF_RULE);
+QString nff_rule(int px, int padTop, int padBottom) {
+    QString r = QString::fromLatin1("font-family: Sans-SerifZH-Simplified;");
+    if (px > 0)        r += QString::fromLatin1(" font-size: %1px;").arg(px);
+    if (padTop > 0)    r += QString::fromLatin1(" padding-top: %1px;").arg(padTop);
+    if (padBottom > 0) r += QString::fromLatin1(" padding-bottom: %1px;").arg(padBottom);
+    return r;
 }
 
-// Fix every label under the reading-screen part; returns the number of widgets changed.
-int nff_fix_view(QWidget *root) {
-    static int logged = 0;
+QString nff_with_rule(const QString &orig, int px, int padTop, int padBottom) {
+    const QString rule = nff_rule(px, padTop, padBottom);
+    if (orig.trimmed().isEmpty()) return rule;
+    if (orig.contains(QLatin1Char('{'))) return orig + QString::fromLatin1(" *{") + rule + QLatin1String("}");
+    return orig + QString::fromLatin1("; ") + rule;
+}
+
+// Put the Chinese font on one label and keep the line height and baseline the same as before:
+// the Chinese font has a taller line box, which would make the text bigger and push it down.
+void nff_apply(QWidget *w) {
+    const QFontMetrics m1(w->font());
+    const int a1 = m1.ascent(), d1 = m1.descent(), h1 = a1 + d1;
+    const int px1 = QFontInfo(w->font()).pixelSize();
+    const QString orig = w->styleSheet();
+    w->setProperty("nffOrigSS", orig);
+    w->setStyleSheet(nff_with_rule(orig, 0, 0, 0));
+    QFontMetrics m2(w->font());
+    int px = 0;
+    if (px1 > 0 && h1 > 0 && m2.ascent() + m2.descent() > h1 + 1) {          // too tall: scale down
+        const int h2 = m2.ascent() + m2.descent();
+        px = (px1 * h1 + h2 / 2) / h2;
+        if (px < 8) px = 8;
+        w->setStyleSheet(nff_with_rule(orig, px, 0, 0));
+        m2 = QFontMetrics(w->font());
+    }
+    int padTop = 0, padBottom = 0;
+    const int shift = nff_baseline_pad(a1, d1, m2.ascent(), m2.descent());   // >0: text moved down
+    if (shift > 0) padBottom = shift; else if (shift < 0) padTop = -shift;
+    if (px > 0 || padTop > 0 || padBottom > 0) w->setStyleSheet(nff_with_rule(orig, px, padTop, padBottom));
+    nh_log("font fix: %s '%s' height %d->%d px %d pad %d/%d", w->metaObject()->className(),
+           qPrintable(w->objectName()), h1, m2.ascent() + m2.descent(), px, padTop, padBottom);
+}
+
+// Fix `w` itself and every label under it; returns the number of widgets changed.
+int nff_fix_tree(QWidget *w, bool top) {
     int changed = 0;
-    const QList<QWidget *> all = root->findChildren<QWidget *>();
+    QList<QWidget *> all;
+    if (top) all.append(w);
+    all += w->findChildren<QWidget *>();
     for (int i = 0; i < all.size(); ++i) {
-        QWidget *w = all[i];
-        if (!w->isVisible()) continue;
+        QWidget *x = all[i];
+        if (!x->isVisible()) continue;
         QString text;
-        if (!nff_candidate(w, &text)) continue;
+        if (!nff_candidate(x, &text)) continue;
         const bool han   = nff_has_han(text.utf16(), text.size());
-        const bool fixed = w->property("nffOrigSS").isValid();
+        const bool fixed = x->property("nffOrigSS").isValid();
         if (han == fixed) continue;
         if (han) {
-            w->setProperty("nffOrigSS", w->styleSheet());
-            w->setStyleSheet(nff_with_rule(w->styleSheet()));
+            nff_apply(x);
         } else {
-            const QString orig = w->property("nffOrigSS").toString();
-            w->setProperty("nffOrigSS", QVariant());
-            w->setStyleSheet(orig);
+            const QString orig = x->property("nffOrigSS").toString();
+            x->setProperty("nffOrigSS", QVariant());
+            x->setStyleSheet(orig);
         }
-        w->updateGeometry();
-        w->update();
+        x->updateGeometry();
+        x->update();
         ++changed;
-        if (logged < 12) {
-            ++logged;
-            nh_log("font fix: %s '%s' %s", w->metaObject()->className(), qPrintable(w->objectName()),
-                   han ? "-> Chinese font" : "-> restored");
-        }
     }
     return changed;
 }
 
 class NffFilter : public QObject {
 public:
-    NffFilter() : QObject(0), m_timer(0), m_last(0) {}
+    NffFilter() : QObject(0), m_timer(0), m_winStart(0), m_winCount(0) {}
 
     virtual bool eventFilter(QObject *o, QEvent *ev) {
-        if (ev->type() != QEvent::Paint || m_timer || !o->isWidgetType()) return false;
+        const QEvent::Type t = ev->type();
+        if ((t != QEvent::Paint && t != QEvent::Show && t != QEvent::LayoutRequest) || !o->isWidgetType())
+            return false;
         QWidget *w = static_cast<QWidget *>(o);
-        QString text;
-        if (!nff_candidate(w, &text)) return false;
-        const bool han = nff_has_han(text.utf16(), text.size());
-        if (han == w->property("nffOrigSS").isValid()) return false;      // already in the right state
-        QWidget *rv = nff_reading_view_of(w);
-        if (!rv) return false;
-        const long long now = nff_ms();
-        if (now - m_last < 150) return false;             // never loop on a label Nickel keeps resetting
-        m_last = now;
-        m_view = rv;
-        m_timer = startTimer(30);                           // apply outside the paint event
+        if (!nff_reading_view_of(w)) return false;
+        if (t == QEvent::Paint) {
+            QString text;
+            if (!nff_candidate(w, &text)) return false;
+            const bool han = nff_has_han(text.utf16(), text.size());
+            if (han == w->property("nffOrigSS").isValid()) return false;   // already right
+        }
+        // LayoutRequest comes right after a label's text changed (before it is repainted),
+        // Show when a part of the reading screen appears, Paint is the safety net.
+        enqueue(w);
         return false;                                       // never consume anything
     }
 
@@ -154,13 +192,29 @@ protected:
         if (e->timerId() != m_timer) return;
         killTimer(m_timer);
         m_timer = 0;
-        if (m_view) nff_fix_view(m_view);
+        const long long now = nff_ms();
+        if (now - m_winStart > 1000) { m_winStart = now; m_winCount = 0; }
+        QList<QPointer<QWidget> > work = m_queue;
+        m_queue.clear();
+        for (int i = 0; i < work.size(); ++i) {
+            if (!work[i]) continue;
+            if (m_winCount > 80) continue;                  // something keeps flipping: stand still for a second
+            m_winCount += nff_fix_tree(work[i], true);
+        }
     }
 
 private:
-    int               m_timer;
-    long long         m_last;
-    QPointer<QWidget> m_view;
+    void enqueue(QWidget *w) {
+        for (int i = 0; i < m_queue.size(); ++i) if (m_queue[i] == w) return;
+        if (m_queue.size() > 64) return;
+        m_queue.append(QPointer<QWidget>(w));
+        if (!m_timer) m_timer = startTimer(0);              // runs right after the current events
+    }
+
+    int                        m_timer;
+    long long                  m_winStart;
+    int                        m_winCount;
+    QList<QPointer<QWidget> > m_queue;
 };
 
 } // namespace
@@ -202,6 +256,9 @@ int main() {
     const unsigned short mixed[] = {'A', ' ', 0x534E};
     assert(nff_has_han(simp, 3) && nff_has_han(trad, 3) && nff_has_han(mixed, 3));
     assert(!nff_has_han(latin, 6) && !nff_has_han(kana, 3) && !nff_has_han(simp, 0));
+    assert(nff_baseline_pad(20, 6, 20, 6) == 0);
+    assert(nff_baseline_pad(20, 6, 24, 8) == 2 * 0 + ((24 - 8) - (20 - 6)));   // moved down -> positive
+    assert(nff_baseline_pad(20, 6, 18, 8) == ((18 - 8) - (20 - 6)));           // moved up -> negative
     printf("all host tests passed\n");
     return 0;
 }

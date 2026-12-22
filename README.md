@@ -36,6 +36,10 @@ It does not add any setting, menu entry or gesture, and it does not touch the li
 
 If you create the file and change your mind, delete it before the next restart.
 
+## Diagnostic mode (v0.2)
+
+If Chinese characters are still missing, create an empty file named `nickelfontfix_debug` in the drive root, eject, restart, and open a book. Chinese labels are then marked on screen: **white text on black** = the plugin sees the label as part of the reading screen and fixes it; **a thick black border** = Chinese text outside the reading screen. Labels with no mark are not ordinary labels, so the plugin cannot see them. The mode only reads that file; it never writes to the device. Delete the file to turn it off.
+
 ## If something goes wrong
 
 * **Crash at startup.** NickelHook's failsafe disables the plugin on the next boot if Nickel did not start properly within 30 seconds.

@@ -10,7 +10,7 @@ It does not add any setting, menu entry or gesture, and it does not touch the li
 
 | Device | Firmware | Status |
 | --- | --- | --- |
-| Kobo Clara BW P365 | 4.46.23852 | Written against the firmware's own stylesheet and tested in a desktop simulation. **Not yet confirmed on a real device.** |
+| Kobo Clara BW P365 | 4.46.23852 | The footer and chapter bar were confirmed to be found and modified by the plugin (v0.2 diagnostic). The v0.3 font change itself is **not yet confirmed on a real device.** |
 | Other Kobo models / firmware | any | Not tested. |
 
 * The footer label (`caption`) is expected to be fixed. The top chapter bar depends on which widget Kobo uses for it. If it is an ordinary label it is fixed too; if it is not, it is left as it was.
@@ -36,10 +36,6 @@ It does not add any setting, menu entry or gesture, and it does not touch the li
 
 If you create the file and change your mind, delete it before the next restart.
 
-## Diagnostic mode (v0.2)
-
-If Chinese characters are still missing, create an empty file named `nickelfontfix_debug` in the drive root, eject, restart, and open a book. Chinese labels are then marked on screen: **white text on black** = the plugin sees the label as part of the reading screen and fixes it; **a thick black border** = Chinese text outside the reading screen. Labels with no mark are not ordinary labels, so the plugin cannot see them. The mode only reads that file; it never writes to the device. Delete the file to turn it off.
-
 ## If something goes wrong
 
 * **Crash at startup.** NickelHook's failsafe disables the plugin on the next boot if Nickel did not start properly within 30 seconds.
@@ -48,10 +44,12 @@ If Chinese characters are still missing, create an empty file named `nickelfontf
 
 ## How it works
 
-* When a label inside the reading view paints text that contains Chinese characters, the plugin sets that label's `localeName` property to `zh` and re-polishes the widget. Kobo's own stylesheet then applies the Chinese font (`Sans-SerifZH-Simplified`, an alias of AR UDJingxihei, which Kobo also uses for Traditional Chinese).
-* If the label later shows text without Chinese characters, the original value is put back.
+* When a label in the reading screen paints text that contains Chinese characters, the plugin gives that label the stylesheet rule `font-family: Sans-SerifZH-Simplified;`. That is the alias Kobo itself registers for its Chinese font (AR UDJingxihei, used for both Simplified and Traditional Chinese). A rule on the widget itself wins over Kobo's application stylesheet; font size and everything else stay as they were.
+* If the label later shows text without Chinese characters, its original stylesheet is put back.
 * The only trigger is the label being painted. No touch handling, no hooks, no private functions.
 * Only display properties change. Nothing is written to the device (`/mnt/onboard` is never touched); diagnostics go to syslog only.
+* The whole label uses the Chinese font, including digits and Latin letters in it (for example "260 OF 6163").
+* History: v0.1 and v0.2 changed the label's `localeName` property instead. On a real device that did not change the font, so v0.3 sets the font directly.
 
 ## Build from source
 
